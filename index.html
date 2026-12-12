@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Firnline Freeski</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d1b2a">
+<meta name="description" content="Firnline Freeski – ein browserbasiertes Ski-Spiel mit verbesserter Ski-Physik und animierter Baggy-Hose.">
+<title>Firnline Freeski – Browser Ski Game</title>
 <style>
 :root{--t:1;--y:0px;--a:#ff5a36}
 *{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none}
@@ -234,7 +236,30 @@ for(const s of[-1,1]){
   box(.135,.01,.5,'#fff',body,s*.18,.052,-.45);
   mesh(new THREE.BoxGeometry(.19,.22,.34),black,body,s*.18,.17,0);
   mesh(new THREE.BoxGeometry(.195,.035,.28),trim,body,s*.18,.27,-.015);
-  const leg=cap(.1,.5,pants,body,s*.17,.57,0);legs.push(leg);
+  // Weites, leicht ausgestelltes Hosenbein mit mehreren Stoffringen.
+  const rings=[{y:0,r:.145},{y:-.13,r:.165},{y:-.31,r:.16},{y:-.52,r:.17},{y:-.7,r:.19}];
+  const radial=14,positions=[],indices=[];
+  for(let ri=0;ri<rings.length;ri++){
+    const ring=rings[ri];
+    for(let j=0;j<=radial;j++){
+      const a=j/radial*Math.PI*2;
+      const fold=1+.045*Math.sin(a*6+ri*.7);
+      positions.push(Math.cos(a)*ring.r*fold,ring.y,Math.sin(a)*ring.r*.78*fold);
+    }
+  }
+  for(let ri=0;ri<rings.length-1;ri++)for(let j=0;j<radial;j++){
+    const a=ri*(radial+1)+j,b=a+radial+1;
+    indices.push(a,b,a+1,b,b+1,a+1);
+  }
+  const pg=new THREE.BufferGeometry();
+  pg.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  pg.setIndex(indices);pg.computeVertexNormals();
+  const leg=new THREE.Mesh(pg,pants);leg.position.set(s*.17,.68,0);leg.castShadow=true;body.add(leg);
+  leg.userData.basePositions=new Float32Array(positions);
+  leg.userData.phase=s*1.7;legs.push(leg);
+  // Breiter Saum lässt die Hose über dem Skischuh locker sitzen.
+  const cuff=mesh(new THREE.TorusGeometry(.17,.018,7,18),std('#182331',.95),leg,0,-.68,0);
+  cuff.rotation.x=Math.PI/2;
   const arm=new THREE.Group();arm.position.set(s*.32,.56,0);hips.add(arm);arms.push(arm);
   cap(.075,.36,jm,arm,0,-.23,0);ball(.085,black,arm,0,-.52,0);
   mesh(new THREE.CylinderGeometry(.012,.012,1.05,6),std('#c9d2dc',.3,.8),arm,0,-.82,.2).rotation.x=-.4;
@@ -245,7 +270,9 @@ cap(.105,.18,jm,hips,-.205,.34,.015).rotation.z=-.16;
 cap(.105,.18,jm,hips,.205,.34,.015).rotation.z=.16;
 mesh(new THREE.BoxGeometry(.31,.075,.19),trim,hips,0,.46,.12);
 mesh(new THREE.BoxGeometry(.2,.2,.1),black,hips,0,.24,-.17);
-cap(.2,.08,pants,hips,0,.02,0).scale.z=.7;
+mesh(new THREE.BoxGeometry(.43,.13,.31),pants,hips,0,.02,0);
+mesh(new THREE.BoxGeometry(.12,.16,.035),std('#354354',.95),hips,-.235,-.12,.08);
+mesh(new THREE.BoxGeometry(.12,.16,.035),std('#354354',.95),hips,.235,-.12,.08);
 box(.3,.34,.13,'#1d2a3d',hips,0,.38,.21);
 ball(.145,skin,hips,0,.82,0);
 mesh(new THREE.SphereGeometry(.19,24,16,0,Math.PI*2,0,Math.PI*.56),std('#202a36',.36),hips,0,.88,0);
@@ -347,20 +374,37 @@ function step(dt){
       const g=probe(S.p),n=g.n,sn=snow(S.p.x),sp=S.v.length();
       const f=fwd().projectOnPlane(n).normalize();S.pitch=Math.asin(f.y);const side=new THREE.Vector3().crossVectors(f,n);
       // Carving: Kantenwinkel baut sich träge auf, Drehrate sinkt mit Tempo
-      S.lean+=(ix-S.lean)*Math.min(1,dt*7);
-      S.yaw-=S.lean*(2.6/(1+sp*.045))*dt;
+      // Kantenaufbau mit Trägheit: bei höherem Tempo wird die Lenkung ruhiger.
+      S.lean+=(ix-S.lean)*Math.min(1,dt*(5.5+Math.min(sp,22)*.12));
+      const steeringAuthority=2.9/(1+sp*.032);
+      S.yaw-=S.lean*steeringAuthority*dt;
+      // Ski wollen sich in Fahrtrichtung ausrichten, bleiben beim Carven aber auf der Kante.
+      const travelYaw=Math.atan2(-S.v.x,-S.v.z);
+      const headingError=wrap(S.yaw-travelYaw);
+      const skiAlignment=clamp(Math.abs(headingError),0,1.2);
+      S.yaw-=headingError*Math.min(.18,dt*(.45+sp*.018))*(1-Math.abs(S.lean)*.72);
       // Butter: Gewicht auf Spitze/Ende, dann mit dem Oberkörper drehen
       const butter=Math.abs(iy)>.5&&Math.abs(S.tw)>.4&&sp>4;
       if(butter){S.bname=iy<0?'Tail':'Nose';S.yaw-=S.tw*4*dt;S.butter+=Math.abs(S.tw)*4*dt}
       else if(S.butter){if(S.butter>2.6)addTrick(`${S.bname} Butter ${Math.round(S.butter/Math.PI)*180}°`,Math.round(S.butter*80));S.butter=0}
       S.v.addScaledVector(new THREE.Vector3(0,-9.81,0).addScaledVector(n,9.81*n.y),dt*cfg.grav); // Hangabtrieb
       let vf=S.v.dot(f),vs=S.v.dot(side);
-      vf-=Math.sign(vf)*Math.min(Math.abs(vf),sn.mu*9.81*n.y*dt);
-      vf-=vf*Math.abs(vf)*(tuck?.0032:.0065)*dt;
+      // Reibung hängt von Schnee und Normalkraft ab: Eis trägt länger, Pulver bremst stärker.
+      const normalLoad=9.81*Math.max(.2,n.y);
+      vf-=Math.sign(vf)*Math.min(Math.abs(vf),sn.mu*normalLoad*dt);
+      // Luftwiderstand wächst quadratisch mit Tempo; in der Hocke ist der Luftwiderstand kleiner.
+      const aero=tuck?.0017:.0042;
+      vf-=Math.sign(vf)*Math.min(Math.abs(vf),vf*vf*aero*dt);
       if((tuck||iy>0)&&vf<7&&vf>-1)vf+=3.5*dt; // Skaten / Anschieben
-      const grip=sn.grip*(1+Math.abs(S.lean)*.4)*(butter?.2:keys.KeyC?.6:1);
-      const dv=clamp(vs*10,-grip,grip)*dt;vs-=dv; // Kantengriff; darüber hinaus Drift
-      vf+=Math.sign(vf)*Math.abs(dv)*.6*Math.min(1,sp/8); // Carve erhält Tempo
+      const edgeEngagement=.22+Math.abs(S.lean)*.95;
+      const grip=sn.grip*edgeEngagement*(1+Math.min(sp,25)*.012)*(butter?.18:keys.KeyC?.58:1);
+      const lateralResponse=8.5+Math.min(sp,25)*.22;
+      const dv=clamp(vs*lateralResponse,-grip,grip)*dt;
+      vs-=dv; // Kanten greifen stärker bei aufgebautem Aufkantwinkel
+      // Ein Teil der seitlichen Kantenkraft wird in Vortrieb umgewandelt.
+      vf+=Math.sign(vf)*Math.abs(dv)*(.32+.28*Math.abs(S.lean))*Math.min(1,sp/7);
+      // Bei zu großem Querwinkel rutschen die Ski kontrolliert statt abrupt zu stoppen.
+      if(skiAlignment>.72)vs*=1-Math.min(.12,(skiAlignment-.72)*dt*1.8);
       if(keys.KeyC){const b=Math.min(Math.abs(vf),sn.grip*.6*dt);vf-=Math.sign(vf)*b}
       S.v.copy(f).multiplyScalar(vf).addScaledVector(side,vs);
       // Balance nach unsauberer Landung: Gegenlenken
@@ -373,12 +417,19 @@ function step(dt){
         else takeoff();
       }
     }else if(S.state==='air'){
-      S.air+=dt;S.v.y-=G*dt;S.v.multiplyScalar(1-.0025*S.v.length()*dt);
+      S.air+=dt;
+      // In der Luft wirken Schwerkraft und geschwindigkeitsabhängiger Luftwiderstand.
+      S.v.y-=G*dt;
+      const airDrag=tuck?.0012:.0032;
+      S.v.addScaledVector(S.v,-Math.min(.035,airDrag*S.v.length()*dt));
+      // Kleine Luftkorrekturen sind möglich, aber deutlich schwächer als am Boden.
       // Drehimpuls steht beim Absprung fest; in der Luft nur leicht korrigierbar
       S.grabbing=tuck&&(Math.abs(rx)>.5||Math.abs(ry)>.5);
       if(S.grabbing){S.grab+=dt;S.grabName=ry>.5?'Safety':ry<-.5?'Tail':'Mute'}
-      const k=tuck?1.35:1,c=S.grabbing?0:1;
-      S.wy=(S.wy-rx*1.6*c*dt)*(1-.08*dt);S.wx=(S.wx+ry*1.2*c*dt)*(1-.08*dt);
+      const k=tuck?1.28:1,c=S.grabbing?0:1;
+      const airControl=tuck?1.15:.72;
+      S.wy=(S.wy-rx*1.45*airControl*c*dt)*(1-.12*dt);
+      S.wx=(S.wx+ry*1.05*airControl*c*dt)*(1-.12*dt);
       S.yaw+=S.wy*k*dt;S.flip+=S.wx*k*dt;S.spin+=S.wy*k*dt;S.flips+=S.wx*k*dt;
       // Landehilfe (einstellbar): nur kurz vor dem Boden
       if(cfg.assist&&S.v.y<0&&S.p.y-height(S.p.x,-S.p.z)<1.8){
@@ -441,7 +492,21 @@ function frame(now){
   body.rotation.z=S.state==='crash'?.8:-S.lean*.4*Math.min(1,sp/8)-S.bal*.5;
   const c=Math.max(S.charge,S.crouch,S.grabbing&&S.state==='air'?1:0,Math.min(.45,sp/50));
   hips.rotation.y=-S.tw*.9;hips.position.y=.9-c*.38;hips.rotation.x=-c*.7+S.pt*.35;
-  for(const l of legs){l.scale.y=1-c*.45;l.position.y=.57-c*.17}
+  const windSpeed=Math.min(1.6,sp/18);
+  const clothTime=now*.001;
+  for(const l of legs){
+    const attr=l.geometry.attributes.position,base=l.userData.basePositions,phase=l.userData.phase;
+    const flap=windSpeed*(.018+Math.min(.035,sp*.0015));
+    for(let vi=0;vi<attr.count;vi++){
+      const y=base[vi*3+1],z=base[vi*3+2],x=base[vi*3];
+      const lower=clamp(-y/.7,0,1);
+      const wave=Math.sin(clothTime*(8+windSpeed*5)+phase+lower*5+z*9);
+      attr.setXYZ(vi,x+wave*flap*.38*lower,y,
+        z+flap*lower*(.65+wave)+Math.sin(clothTime*5+phase)*flap*.2*lower);
+    }
+    attr.needsUpdate=true;l.geometry.computeVertexNormals();
+    l.position.y=.68-c*.12;
+  }
   arms.forEach((a,i)=>{const s=i?1:-1,gr=S.state==='air';
     a.rotation.x=S.grabbing&&gr?(S.grabName==='Tail'?-1.2:.9):.3;
     a.rotation.z=s*(S.grabbing&&S.grabName==='Mute'&&!i?-.5:S.state==='grind'?1.3:.3+(gr?.6:0))});
